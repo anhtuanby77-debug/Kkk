@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PROXY</title>
+<style>
+  :root{
+    --neon:#39ff6a;
+    --neon-dim:rgba(57,255,106,0.15);
+    --accent:#ff3b3b;
+    --bg:#060a08;
+    --panel:rgba(8,20,12,0.75);
+  }
+  *{box-sizing:border-box;margin:0;padding:0;font-family:'Consolas','Courier New',monospace;user-select:none}
+  html,body{height:100%;background:var(--bg);color:var(--neon);overflow:hidden}
+  #app{height:100%;display:flex;flex-direction:column}
+
+  header{
+    padding:14px 18px;border-bottom:1px solid var(--neon-dim);
+    display:flex;align-items:center;gap:10px;background:#050806;
+  }
+  header .led{width:8px;height:8px;border-radius:50%;background:var(--accent);box-shadow:0 0 8px var(--accent);animation:blink 1s infinite}
+  @keyframes blink{50%{opacity:.2}}
+
+  main{flex:1;position:relative;display:flex;overflow:hidden}
+
+  #stage{flex:1;position:relative;background:
+      radial-gradient(circle at 30% 20%, #0c1a10 0%, #060a08 60%),
+      repeating-linear-gradient(0deg, transparent, transparent 38px, rgba(57,255,106,0.03) 39px),
+      repeating-linear-gradient(90deg, transparent, transparent 38px, rgba(57,255,106,0.03) 39px);
+      overflow:hidden}
+  canvas{position:absolute;inset:0;width:100%;height:100%}
+
+  #panel{
+    width:230px;flex:0 0 230px;background:var(--panel);
+    border-left:1px solid var(--neon-dim);padding:16px 14px;
+    display:flex;flex-direction:column;gap:10px;overflow-y:auto;
+  }
+
+  .toggle{
+    display:flex;align-items:center;justify-content:flex-end;
+    padding:12px 12px;border:1px solid #16261a;border-radius:8px;
+    background:#0a120d;cursor:pointer;transition:background .15s,border-color .15s;
+  }
+  .toggle:active{transform:scale(0.98)}
+  .switch{
+    width:38px;height:20px;border-radius:999px;background:#1a2a1e;
+    position:relative;flex:0 0 38px;transition:background .2s;
+  }
+  .switch::after{
+    content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;
+    background:#44573a;transition:transform .2s, background .2s;
+  }
+  .toggle.active{border-color:var(--neon);background:#0f1f13;box-shadow:0 0 14px rgba(57,255,106,0.12)}
+  .toggle.active .switch{background:#0e3a1d}
+  .toggle.active .switch::after{transform:translateX(18px);background:var(--neon);box-shadow:0 0 8px var(--neon)}
+
+  .slider-row{padding:12px 12px;border:1px solid #16261a;border-radius:8px;background:#0a120d}
+  input[type=range]{width:100%;accent-color:var(--neon)}
+
+  footer{
+    padding:10px 16px;border-top:1px solid var(--neon-dim);background:#050806;
+  }
+
+  #crosshair{
+    position:absolute;top:50%;left:50%;width:22px;height:22px;
+    transform:translate(-50%,-50%);pointer-events:none;
+  }
+  #crosshair::before,#crosshair::after{
+    content:"";position:absolute;background:var(--neon);
+  }
+  #crosshair::before{top:50%;left:0;width:100%;height:1px;transform:translateY(-.5px)}
+  #crosshair::after{left:50%;top:0;height:100%;width:1px;transform:translateX(-.5px)}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <span class="led"></span>
+  </header>
+
+  <main>
+    <div id="stage">
+      <canvas id="fx"></canvas>
+      <div id="crosshair"></div>
+    </div>
+
+    <div id="panel">
+      <div class="toggle" data-name="AIM BOT"><div class="switch"></div></div>
+      <div class="toggle" data-name="AIM LOCK"><div class="switch"></div></div>
+      <div class="toggle" data-name="PREDICT AIM"><div class="switch"></div></div>
+      <div class="toggle" data-name="AUTO HEADSHOT"><div class="switch"></div></div>
+
+      <div class="toggle" data-name="ESP LINE"><div class="switch"></div></div>
+      <div class="toggle" data-name="ESP BOX"><div class="switch"></div></div>
+      <div class="toggle" data-name="ESP NAME"><div class="switch"></div></div>
+
+      <div class="slider-row"><input type="range" id="fov" min="20" max="120" value="62"></div>
+      <div class="slider-row"><input type="range" id="smooth" min="0" max="10" value="4"></div>
+    </div>
+  </main>
+
+  <footer></footer>
+</div>
+
+<script>
+(function(){
+  var canvas = document.getElementById('fx');
+  var ctx = canvas.getContext('2d');
+  var stage = document.getElementById('stage');
+
+  function resize(){
+    canvas.width = stage.clientWidth;
+    canvas.height = stage.clientHeight;
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  var state = {
+    'AIM BOT': false,
+    'AIM LOCK': false,
+    'PREDICT AIM': false,
+    'AUTO HEADSHOT': false,
+    'ESP LINE': false,
+    'ESP BOX': false,
+    'ESP NAME': false
+  };
+
+  var targets = [];
+  var demoNames = ['Alpha','Bravo','Charlie','Delta','Echo'];
+  for (var i=0;i<5;i++){
+    targets.push({
+      x: Math.random()*0.8+0.1,
+      y: Math.random()*0.8+0.1,
+      vx: (Math.random()-0.5)*0.004,
+      vy: (Math.random()-0.5)*0.004,
+      r: 10+Math.random()*6,
+      name: demoNames[i]
+    });
+  }
+
+  var fov = 62, smooth = 4;
+  document.getElementById('fov').addEventListener('input', function(e){ fov = +e.target.value; });
+  document.getElementById('smooth').addEventListener('input', function(e){ smooth = +e.target.value; });
+
+  document.querySelectorAll('.toggle').forEach(function(el){
+    el.addEventListener('click', function(){
+      var name = el.getAttribute('data-name');
+      state[name] = !state[name];
+      el.classList.toggle('active', state[name]);
+    });
+  });
+
+  function step(){
+    var w = canvas.width, h = canvas.height;
+    ctx.clearRect(0,0,w,h);
+
+    targets.forEach(function(t){
+      t.x += t.vx; t.y += t.vy;
+      if (t.x<0.05||t.x>0.95) t.vx*=-1;
+      if (t.y<0.05||t.y>0.95) t.vy*=-1;
+    });
+
+    ctx.strokeStyle = 'rgba(57,255,106,0.25)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(w/2, h/2, fov*2, 0, Math.PI*2);
+    ctx.stroke();
+
+    targets.forEach(function(t){
+      var px = t.x*w, py = t.y*h;
+
+      ctx.fillStyle = '#39ff6a';
+      ctx.beginPath();
+      ctx.arc(px, py, 4, 0, Math.PI*2);
+      ctx.fill();
+
+      if (state['ESP BOX']){
+        ctx.strokeStyle = '#ff3b3b';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(px - t.r, py - t.r*1.6, t.r*2, t.r*3.2);
+      }
+      if (state['ESP LINE']){
+        ctx.strokeStyle = 'rgba(255,59,59,0.6)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(w/2, h);
+        ctx.lineTo(px, py);
+        ctx.stroke();
+      }
+      if (state['ESP NAME']){
+        ctx.fillStyle = '#39ff6a';
+        ctx.font = '10px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(t.name, px, py - t.r*1.6 - 6);
+        ctx.textAlign = 'left';
+      }
+      if (state['PREDICT AIM']){
+        ctx.strokeStyle = 'rgba(255,200,0,0.6)';
+        ctx.setLineDash([4,3]);
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(px + t.vx*600, py + t.vy*600);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    });
+
+    if (state['AIM LOCK'] || state['AIM BOT']){
+      var nearest = targets[0], best = Infinity;
+      targets.forEach(function(t){
+        var dx = t.x*w - w/2, dy = t.y*h - h/2;
+        var d = dx*dx+dy*dy;
+        if (d<best){best=d;nearest=t;}
+      });
+      var crosshair = document.getElementById('crosshair');
+      var factor = 1 - smooth/12;
+      crosshair.style.transition = 'all ' + (0.05 + (1-factor)*0.3) + 's linear';
+      crosshair.style.left = nearest.x*100 + '%';
+      crosshair.style.top  = nearest.y*100 + '%';
+
+      if (state['AUTO HEADSHOT']){
+        ctx.fillStyle = 'rgba(255,59,59,0.9)';
+        ctx.font = '10px monospace';
+        ctx.fillText('HS', nearest.x*w+8, nearest.y*h-12);
+      }
+    } else {
+      var crosshair2 = document.getElementById('crosshair');
+      crosshair2.style.left = '50%';
+      crosshair2.style.top = '50%';
+    }
+
+    requestAnimationFrame(step);
+  }
+  step();
+})();
+</script>
+</body>
+</html>
